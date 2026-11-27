@@ -4,6 +4,7 @@ import { validateExpense } from './expenses'
 import { merchantPattern, spendingCategories } from './spending'
 import type { CategoryRule, SpendingCategory } from './spending'
 import type { BankTransaction } from './types'
+import { collectDataPages } from './dataPages'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
@@ -45,6 +46,7 @@ export async function loadHubData(): Promise<HubData> {
   if (!supabase) return blank
   const tables = ['accounts', 'memberships', 'documents', 'document_files', 'notes', 'integrations', 'bank_connections', 'bank_account_candidates', 'bank_transactions', 'savings_history', 'predicted_expenses'] as const
   const results = await Promise.all(tables.map((table) => {
+    if (table === 'bank_transactions') return collectDataPages<BankTransaction>((from, to) => supabase!.from(table).select('*').order('id').range(from, to)).then(data => ({ data, error: null }))
     const query = supabase.from(table).select('*').order('created_at', { ascending: true })
     return table === 'predicted_expenses' ? query.is('deleted_at', null) : query
   }))
@@ -59,9 +61,7 @@ export async function loadHubData(): Promise<HubData> {
 
 export async function loadCategoryRules(): Promise<CategoryRule[]> {
   if (!supabase) return []
-  const { data, error } = await supabase.from('spending_category_rules').select('*').order('created_at')
-  if (error) throw error
-  return (data || []) as CategoryRule[]
+  return collectDataPages<CategoryRule>((from, to) => supabase!.from('spending_category_rules').select('*').order('match_type').order('match_key').range(from, to))
 }
 
 export async function saveTransactionCategory(transaction: BankTransaction, category: SpendingCategory, remember: boolean): Promise<CategoryRule[]> {

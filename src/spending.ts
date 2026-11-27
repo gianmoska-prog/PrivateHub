@@ -1,4 +1,4 @@
-import type { BankTransaction } from './types'
+import type { BankConnection, BankTransaction } from './types'
 
 export const spendingCategories = ['groceries', 'dining', 'transport', 'shopping', 'bills', 'health', 'sport', 'services', 'fees', 'cash', 'transfers', 'internal_transfer', 'other'] as const
 export type SpendingCategory = typeof spendingCategories[number]
@@ -38,7 +38,28 @@ export function bankDate(transaction: BankTransaction) {
 }
 
 export function isSavingsMovement(transaction: BankTransaction) {
-  return /salvadanaio/i.test(`${transaction.counterparty || ''} ${transaction.description}`)
+  const title = transaction.counterparty || transaction.description
+  return /salvadanaio|\bto pocket\b|\bpocket withdrawal\b/i.test(`${transaction.counterparty || ''} ${transaction.description}`)
+    || /^Exchanged (?:to|from) [A-Z]{3}(?:$|\n)/i.test(title)
+}
+
+// Statement sources have coverage dates, not a successful live-banking sync.
+export function statementPeriod(connection?: Pick<BankConnection, 'provider'>) {
+  const match = /^statement-pdf:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/.exec(connection?.provider || '')
+  if (!match) return null
+  const [, start, end] = match
+  if (start > end || [start, end].some(date => bankDate({ booking_date: date } as BankTransaction) !== date)) return null
+  return { start, end }
+}
+
+// Keep the existing July floor, extending it when an owner's older records exist.
+export function spendingMonthOffsets(today: string, transactions: BankTransaction[]) {
+  const first = transactions.reduce((earliest, item) => {
+    const date = bankDate(item)
+    return date && date <= today && date < earliest ? date : earliest
+  }, today < '2026-07-01' ? today : '2026-07-01')
+  const count = (Number(today.slice(0, 4)) - Number(first.slice(0, 4))) * 12 + Number(today.slice(5, 7)) - Number(first.slice(5, 7))
+  return Array.from({ length: count + 1 }, (_, index) => index === 0 ? 0 : -index)
 }
 
 export function spendingCategory(transaction: BankTransaction): SpendingCategory {

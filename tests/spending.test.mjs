@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { calendarMonth, summarizeSpending, spendingCategory } from '../src/spending.ts'
+import { calendarMonth, summarizeSpending, spendingCategory, spendingMonthOffsets, statementPeriod } from '../src/spending.ts'
 import { spendingMessages } from '../src/spendingMessages.ts'
 
 const tx = (id, amount, description, date = '2026-11-06', extra = {}) => ({ id, amount, description, booking_date: date, transaction_date: null, currency: 'EUR', status: 'booked', counterparty: null, bank_connection_id: 'intesa', created_at: date, ...extra })
@@ -9,6 +9,25 @@ test('calendar months handle year rollover, leap years and local DST boundaries'
   assert.deepEqual(calendarMonth('2026-01-01', -1), { start: '2025-12-01', end: '2025-12-31' })
   assert.deepEqual(calendarMonth('2024-03-31', -1), { start: '2024-02-01', end: '2024-02-29' })
   assert.deepEqual(calendarMonth('2026-11-07', -1), { start: '2026-10-01', end: '2026-10-31' })
+})
+
+test('history includes every available statement month without expanding other owners history', () => {
+  assert.deepEqual(spendingMonthOffsets('2026-11-27', [tx('jan', -10, 'Shop', '2026-01-01')]), [0,-1,-2,-3,-4,-5,-6,-7,-8,-9,-10])
+  assert.deepEqual(spendingMonthOffsets('2026-11-27', []), [0,-1,-2,-3,-4])
+  assert.deepEqual(spendingMonthOffsets('2026-01-02', []), [0])
+  assert.equal(spendingMonthOffsets('2027-01-01', [tx('jan', -10, 'Shop', '2026-01-01')]).length, 13)
+})
+
+test('PDF coverage is labelled separately from live sync and validated', () => {
+  assert.deepEqual(statementPeriod({provider: 'statement-pdf:2026-01-01:2026-11-27'}), {start:'2026-01-01',end:'2026-11-27'})
+  for (const provider of ['Enable Banking', 'statement-pdf:2026-02-30:2026-11-27', 'statement-pdf:2026-11-27:2026-01-01']) assert.equal(statementPeriod({provider}), null)
+})
+
+test('Revolut Pocket movements never double count spending; an unrelated pocket merchant stays included', () => {
+  const items = [tx('save',-500,'To pocket EUR Saving from EUR'),tx('release',20,'Pocket Withdrawal'),tx('buy',-20,'Lidl'),tx('merchant',-5,'Pocket Coffee Shop'),tx('exchange',-200,'Exchanged to AUD')]
+  const summary = summarizeSpending(items,'2026-11-01','2026-11-30','EUR',false)
+  assert.equal(summary.totalCents,2500)
+  assert.equal(summary.savingsMovementCount,3)
 })
 
 test('money held in Salvadanaio and withdrawn piecemeal never doubles spending or becomes new savings', () => {

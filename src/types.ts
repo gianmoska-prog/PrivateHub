@@ -65,6 +65,7 @@ export interface BankConnection {
   id: string
   canonical_account_id: string
   institution: string
+  provider?: string
   currency: string | null
   current_balance: number | null
   available_balance: number | null

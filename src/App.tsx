@@ -11,7 +11,7 @@ import type { Account, BankAccountCandidate, BankConnection, BankTransaction, Do
 import { usePreferences } from './preferences'
 import { newestTransactionsFirst } from './transactions'
 import { SpendingAnalysis } from './SpendingAnalysis'
-import { isSavingsMovement } from './spending'
+import { isSavingsMovement, statementPeriod } from './spending'
 import { FutureExpenseReview, FutureExpensesOverview, PredictedExpensesView, useLocalToday } from './PredictedExpenses'
 import { LanguagePicker, PrivateSession } from './PrivateAccess'
 import type { UserProfile } from './PrivateAccess'
@@ -141,7 +141,7 @@ function AccountCard({ account, connection, onOpen, amountsHidden = false }: { a
     <span>{account.product_name ?? t('account.applicationPending')}</span>
     {balance != null && <b className={amountsHidden ? "account-balance money-masked" : "account-balance"} aria-label={amountsHidden ? t("privacy.hidden") : undefined}>{amountsHidden ? "••••••" : new Intl.NumberFormat(locale, { style: 'currency', currency }).format(balance)}</b>}
     <small>{account.balance_mode === 'manual' ? t('bank.manualBalance') : account.identifier_type ? t('account.identifierSecured', { type: identifierName(account.identifier_type) }) : t('account.noIdentifier')}</small>
-    <Status value={connection?.status || account.status}/>
+    {statementPeriod(connection) ? <span className="status status-muted"><i/>{t('analysis.statement')}</span> : <Status value={connection?.status || account.status}/>}
   </button>
 }
 
@@ -251,9 +251,10 @@ function DetailSheet({ selected, bankAccount, connection, candidates, transactio
   const [savedManualBalance, setSavedManualBalance] = useState(account?.manual_balance ?? null)
   const logo = account ? accountLogo[account.institution] : null
   const manual = account?.balance_mode === 'manual'
+  const statement = statementPeriod(connection)
   const bankingAccount = manual ? bankAccount : account
   const hasBanking = Boolean(bankingAccount && bankingAccount.balance_mode !== 'manual')
-  const connectable = Boolean(bankingAccount?.status === 'active' && ['Intesa Sanpaolo', 'Revolut'].includes(bankingAccount.institution))
+  const connectable = Boolean(!statement && bankingAccount?.status === 'active' && ['Intesa Sanpaolo', 'Revolut'].includes(bankingAccount.institution))
   const copy = async (value: string) => { await navigator.clipboard.writeText(value); toast(t('common.copied')) }
   const connect = async () => {
     if (!bankingAccount) return
@@ -284,14 +285,15 @@ function DetailSheet({ selected, bankAccount, connection, candidates, transactio
       <button className="icon-button sheet-close" onClick={onClose} aria-label={t('common.close')}><X size={20}/></button>
       {account ? <>
         <div className="detail-brand"><span className={`detail-mark ${logo ? 'has-logo' : ''}`}>{logo ? <img src={logo} alt=""/> : account.institution.slice(0,2).toUpperCase()}</span><div><span className="eyebrow">{t('account.account')}</span><h2>{account.institution}</h2><p>{account.product_name ?? t('account.applicationPending')}</p></div></div>
-        <Status value={connection?.status || account.status}/>
+        {statement ? <span className="status status-muted"><i/>{t('analysis.statement')}</span> : <Status value={connection?.status || account.status}/>}
         {account.status.includes('pending') ? <div className="calm-message"><h3>{t('account.applicationPending')}</h3><p>{t('account.pendingText')}</p></div> : <>
           <div className="detail-tabs" role="tablist"><button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>{t('bank.overview')}</button>{hasBanking && <button className={tab === 'transactions' ? 'active' : ''} onClick={() => setTab('transactions')}>{t('bank.transactions')}</button>}<button className={tab === 'details' ? 'active' : ''} onClick={() => setTab('details')}>{t('account.details')}</button></div>
           {tab === 'overview' && <div className="bank-overview">
-            {manual ? <><div className="balance-block"><span>{t('bank.savingsBalance')}</span><strong>{savedManualBalance == null ? '—' : new Intl.NumberFormat(locale, { style: 'currency', currency: account.manual_currency || 'EUR' }).format(savedManualBalance)}</strong><small>{t('bank.manualHint')}</small></div><form className="manual-balance-form" onSubmit={saveManualBalance}><label>{t('bank.manualAmount')}<span><input type="number" inputMode="decimal" step="0.01" required value={manualBalance} onChange={(event) => setManualBalance(event.target.value)} placeholder="0,00"/><b>{account.manual_currency || 'EUR'}</b></span></label><button className="primary-button" disabled={busy}>{busy ? t('common.saving') : t('bank.manualSave')}</button></form>{connection?.current_balance != null && <div className="linked-balance-block"><div><span>{t('bank.currentAccount')}</span><small>{t('bank.openBankingReadOnly')}</small></div><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: connection.currency || 'EUR' }).format(connection.current_balance)}</strong></div>}</> : connection?.current_balance != null ? <div className="balance-block"><span>{t('bank.currentBalance')}</span><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: connection.currency || 'EUR' }).format(connection.current_balance)}</strong>{connection.available_balance != null && <small>{t('bank.available')}: {new Intl.NumberFormat(locale, { style: 'currency', currency: connection.currency || 'EUR' }).format(connection.available_balance)}</small>}</div> : <p className="bank-empty">{connectable ? t('bank.connectDescription') : t('bank.notAvailable')}</p>}
-            {connection?.last_successful_sync && <p className="last-sync">{t('bank.lastSynced')} {new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(connection.last_successful_sync))}</p>}
+            {statement && <p className="bank-empty">{t('analysis.statementCoverage', { start: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(`${statement.start}T12:00:00`)), end: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(`${statement.end}T12:00:00`)) })}</p>}
+            {manual ? <><div className="balance-block"><span>{t('bank.savingsBalance')}</span><strong>{savedManualBalance == null ? '—' : new Intl.NumberFormat(locale, { style: 'currency', currency: account.manual_currency || 'EUR' }).format(savedManualBalance)}</strong><small>{t('bank.manualHint')}</small></div><form className="manual-balance-form" onSubmit={saveManualBalance}><label>{t('bank.manualAmount')}<span><input type="number" inputMode="decimal" step="0.01" required value={manualBalance} onChange={(event) => setManualBalance(event.target.value)} placeholder="0,00"/><b>{account.manual_currency || 'EUR'}</b></span></label><button className="primary-button" disabled={busy}>{busy ? t('common.saving') : t('bank.manualSave')}</button></form>{connection?.current_balance != null && <div className="linked-balance-block"><div><span>{t('bank.currentAccount')}</span><small>{t('bank.openBankingReadOnly')}</small></div><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: connection.currency || 'EUR' }).format(connection.current_balance)}</strong></div>}</> : connection?.current_balance != null ? <div className="balance-block"><span>{t('bank.currentBalance')}</span><strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: connection.currency || 'EUR' }).format(connection.current_balance)}</strong>{connection.available_balance != null && <small>{t('bank.available')}: {new Intl.NumberFormat(locale, { style: 'currency', currency: connection.currency || 'EUR' }).format(connection.available_balance)}</small>}</div> : !statement && <p className="bank-empty">{connectable ? t('bank.connectDescription') : t('bank.notAvailable')}</p>}
+            {!statement && connection?.last_successful_sync && <p className="last-sync">{t('bank.lastSynced')} {new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(connection.last_successful_sync))}</p>}
             {connectable && (!connection || ['disconnected','reconnect_required'].includes(connection.status)) && <button className="primary-button" disabled={busy} onClick={connect}>{connection?.status === 'reconnect_required' ? t('bank.reconnect') : t('bank.connect')}</button>}
-            {connection && ['connected','temporarily_unavailable'].includes(connection.status) && <button className="soft-button" disabled={busy} onClick={sync}><RefreshCw size={16}/>{busy ? t('bank.refreshing') : t('bank.refresh')}</button>}
+            {!statement && connection && ['connected','temporarily_unavailable'].includes(connection.status) && <button className="soft-button" disabled={busy} onClick={sync}><RefreshCw size={16}/>{busy ? t('bank.refreshing') : t('bank.refresh')}</button>}
             {connection?.status === 'temporarily_unavailable' && <p className="form-error">{t('bank.unableRefresh')}</p>}
             {connection?.status === 'selection_required' && <div className="candidate-list"><h3>{t('bank.chooseAccount')}</h3><p>{t('bank.chooseAccountText')}</p>{candidates.map(candidate => <button key={candidate.id} disabled={busy} onClick={() => choose(candidate.id)}><span><strong>{candidate.display_name || account.product_name}</strong><small>{[candidate.masked_identifier, candidate.currency].filter(Boolean).join(' · ')}</small></span><ChevronRight size={17}/></button>)}</div>}
           </div>}

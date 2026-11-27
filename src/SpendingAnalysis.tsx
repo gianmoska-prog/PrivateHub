@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, ChartPie, Pencil, RefreshCw, X } from 'lucide-react'
 import type { BankConnection, BankTransaction } from './types'
 import { usePreferences } from './preferences'
-import { bankDate, calendarMonth, categoryColors, isSavingsMovement, spendingCategory, merchantPattern, resolvedCategory, spendingCategories, summarizeSpending } from './spending'
+import { bankDate, calendarMonth, categoryColors, isSavingsMovement, spendingCategory, merchantPattern, resolvedCategory, spendingCategories, spendingMonthOffsets, statementPeriod, summarizeSpending } from './spending'
 import type { CategoryRule, SpendingCategory } from './spending'
 import { isSupabaseConfigured, loadCategoryRules, saveTransactionCategory } from './supabase'
 import { newestTransactionsFirst } from './transactions'
@@ -135,9 +135,9 @@ export function SpendingAnalysis({ transactions, connections, today, amountsHidd
   if (!currencies.length) currencies.push('EUR')
   const currency = currencies.includes(selectedCurrency) ? selectedCurrency : currencies[0]
   const current = calendarMonth(today)
-  const previous = calendarMonth(today, historyOffset)
-  const monthCount = Math.max(0, (Number(today.slice(0,4))-2026)*12 + Number(today.slice(5,7))-7)
-  const monthOffsets = Array.from({length: monthCount+1}, (_, index) => -index)
+  const monthOffsets = spendingMonthOffsets(today, filtered)
+  const selectedHistoryOffset = monthOffsets.includes(historyOffset) ? historyOffset : monthOffsets[monthOffsets.length - 1]
+  const previous = calendarMonth(today, selectedHistoryOffset)
   const year = topPeriod === 'current' ? null : Number(topPeriod)
   const topStart = year ? `${year}-01-01` : current.start
   const topEnd = year ? (today < `${year}-12-31` ? today : `${year}-12-31`) : today
@@ -147,13 +147,17 @@ export function SpendingAnalysis({ transactions, connections, today, amountsHidd
     <div className="page-header spending-page-header"><div><span className="eyebrow">Private Hub · Movimenti</span><h1>{t('nav.analysis')}</h1><p className="spending-subtitle">{t('analysis.subtitle')}</p></div><button className="soft-button" onClick={reload} disabled={busy}><RefreshCw size={16} className={busy ? 'spending-spin' : ''}/>{t(busy ? 'analysis.refreshing' : 'analysis.refresh')}</button></div>
     <section className="spending-controls" aria-label={t('nav.analysis')}><label>{t('analysis.account')}<select value={account} onChange={event => setAccount(event.target.value)}><option value="all">{t('analysis.allBanks')}</option>{connections.map(connection => <option key={connection.id} value={connection.id}>{connection.institution}</option>)}</select></label><label>{t('analysis.currency')}<select value={currency} onChange={event => setCurrency(event.target.value)}>{currencies.map(value => <option key={value}>{value}</option>)}</select></label><label className="spending-pending-toggle"><input type="checkbox" checked={pending} onChange={event => setPending(event.target.checked)}/>{t('analysis.includePending')}</label></section>
     {error && <p className="form-error" role="alert">{t('app.connectFailed')}</p>}
-    <div className="spending-sync">{sources.map(source => <span key={source.id}>{source.institution} · {source.last_successful_sync ? `${t('analysis.updated')}: ${new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(source.last_successful_sync))}` : t('analysis.noSync')}</span>)}</div>
+    <div className="spending-sync">{sources.map(source => {
+      const statement = statementPeriod(source)
+      const date = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(`${value}T12:00:00`))
+      return <span key={source.id}>{source.institution} · {statement ? t('analysis.statementCoverage', { start: date(statement.start), end: date(statement.end) }) : source.last_successful_sync ? `${t('analysis.updated')}: ${new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(source.last_successful_sync))}` : t('analysis.noSync')}</span>
+    })}</div>
     <div className="spending-controls"><label>{t('analysis.period')}<select value={topPeriod} onChange={event => setTopPeriod(event.target.value)}><option value="current">{t('analysis.current')}</option>{Array.from({length: Math.max(1,Number(today.slice(0,4))-2025)},(_,i)=>2026+i).map(value=><option key={value} value={value}>{t('analysis.year', {year:value})}</option>)}</select></label></div>
     <MonthChart key={topPeriod} periodTitle={year ? t('analysis.year', {year}) : undefined} transactions={filtered} connections={connections} start={topStart} end={topEnd} current currency={currency} includePending={pending} amountsHidden={amountsHidden} rules={rules} onRulesChanged={rulesChanged}/>
     <section className="spending-history">
-      <div className="spending-controls"><label>{t('analysis.historyMonth')}<select value={historyOffset} onChange={event => setHistoryOffset(Number(event.target.value))}>{monthOffsets.map(offset => <option key={offset} value={offset}>{new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(new Date(`${calendarMonth(today, offset).start}T12:00:00`))}</option>)}</select></label></div>
+      <div className="spending-controls"><label>{t('analysis.historyMonth')}<select value={selectedHistoryOffset} onChange={event => setHistoryOffset(Number(event.target.value))}>{monthOffsets.map(offset => <option key={offset} value={offset}>{new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(new Date(`${calendarMonth(today, offset).start}T12:00:00`))}</option>)}</select></label></div>
       <MonthChart key={previous.start} transactions={filtered} connections={connections} start={previous.start} end={previous.end} current={false} currency={currency} includePending={pending} amountsHidden={amountsHidden} rules={rules} onRulesChanged={rulesChanged}/>
     </section>
-    <aside className="spending-method"><p><strong>Salvadanaio</strong> · {t('analysis.savings')}</p><p>{t('analysis.source')}</p><p>{t('analysis.transferNote')}</p><p>{t('analysis.pendingNote')} {t('analysis.coverage')}</p>{undated > 0 && <p>{t('analysis.undated', { count: undated })}</p>}</aside>
+    <aside className="spending-method"><p><strong>{sources.some(source => statementPeriod(source)) ? t('analysis.ownTransfers') : 'Salvadanaio'}</strong> · {t(sources.some(source => statementPeriod(source)) ? 'analysis.statementTransfers' : 'analysis.savings')}</p><p>{t('analysis.source')}</p><p>{t('analysis.transferNote')}</p><p>{t('analysis.pendingNote')} {t('analysis.coverage')}</p>{undated > 0 && <p>{t('analysis.undated', { count: undated })}</p>}</aside>
   </div>
 }
